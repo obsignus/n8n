@@ -1,0 +1,66 @@
+{
+	"name": "@obsignus/n8n-nodes-obsignus",
+	"version": "1.0.0",
+	"description": "Official n8n node for the Obsignus API: give files a qualified electronic time stamp under the EU eIDAS regulation, sending only their hash, and verify time stamps.",
+	"license": "MIT",
+	"homepage": "https://obsignus.com/api/",
+	"keywords": [
+		"n8n-community-node-package",
+		"n8n",
+		"obsignus",
+		"timestamp",
+		"time stamp",
+		"qualified timestamp",
+		"eidas",
+		"rfc3161",
+		"proof of existence"
+	],
+	"author": {
+		"name": "Jamal Tantaoui",
+		"email": "contact@obsignus.com"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/obsignus/n8n.git"
+	},
+	"bugs": {
+		"url": "https://github.com/obsignus/n8n/issues"
+	},
+	"scripts": {
+		"build": "n8n-node build",
+		"build:watch": "tsc --watch",
+		"dev": "n8n-node dev",
+		"lint": "n8n-node lint",
+		"lint:fix": "n8n-node lint --fix",
+		"test": "n8n-node build && node --test test/*.test.js",
+		"release": "n8n-node release",
+		"prepublishOnly": "n8n-node prerelease"
+	},
+	"files": [
+		"dist",
+		"!dist/**/*.tsbuildinfo"
+	],
+	"publishConfig": {
+		"access": "public"
+	},
+	"n8n": {
+		"n8nNodesApiVersion": 1,
+		"strict": true,
+		"credentials": [
+			"dist/credentials/ObsignusApi.credentials.js"
+		],
+		"nodes": [
+			"dist/nodes/Obsignus/Obsignus.node.js"
+		]
+	},
+	"devDependencies": {
+		"@n8n/node-cli": "^1.6.5",
+		"eslint": "10.16.0",
+		"prettier": "3.10.1",
+		"release-it": "^21.1.2",
+		"typescript": "5.9.3"
+	},
+	"peerDependencies": {
+		"n8n-workflow": "*"
+	}
+}

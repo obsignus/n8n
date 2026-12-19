@@ -1,0 +1,34 @@
+{
+	"node": "@obsignus/n8n-nodes-obsignus.obsignus",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["Productivity", "Utility"],
+	"alias": [
+		"timestamp",
+		"time stamp",
+		"time-stamp",
+		"qualified timestamp",
+		"qualified electronic time stamp",
+		"eidas",
+		"rfc 3161",
+		"tsa",
+		"proof of existence",
+		"proof of anteriority",
+		"hash",
+		"sha-256",
+		"verify timestamp",
+		"asics"
+	],
+	"resources": {
+		"credentialDocumentation": [
+			{
+				"url": "https://github.com/obsignus/n8n#credentials"
+			}
+		],
+		"primaryDocumentation": [
+			{
+				"url": "https://github.com/obsignus/n8n#readme"
+			}
+		]
+	}
+}

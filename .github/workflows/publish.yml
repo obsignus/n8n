@@ -1,0 +1,128 @@
+# Publishes the package to npm on every version tag push, with an npm provenance
+# statement: n8n requires it for verified community nodes since May 1, 2026.
+#
+# Authentication is npm Trusted Publishing (OIDC): the package on npmjs.com trusts
+# this repository and this workflow file, so no npm token is stored anywhere.
+#
+# To release: set the version in package.json, date its section in CHANGELOG.md,
+# commit, then push a tag named after the version, by its ref. `npm run release`
+# lints, builds and publishes here. Once npm has the package, the release job
+# creates the tag's GitHub release from the version's section of CHANGELOG.md.
+
+name: Publish
+
+on:
+  push:
+    tags:
+      # Matches 1.0.0, 1.2.3, 2.0.0-rc.1, etc.
+      - '*.*.*'
+  # Run by hand: checks the trusted publisher without publishing anything.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # npm reports a refused OIDC exchange as ENEEDAUTH ("need auth"), without its reason
+  # (npm/cli#9088). This job makes the exchange alone, from this same workflow file as
+  # the trusted publisher requires, and prints npm's answer and the claims it judged.
+  # The npm token of a successful exchange is never printed and expires on its own.
+  check-trusted-publisher:
+    name: Check the trusted publisher
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Exchange a GitHub OIDC token with npm
+        run: |
+          set -euo pipefail
+          package='@obsignus%2fn8n-nodes-obsignus'
+          id_token=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=npm:registry.npmjs.org" | jq -r .value)
+          echo "::add-mask::$id_token"
+          echo 'Claims of the GitHub token:'
+          ID_TOKEN="$id_token" node -e 'console.log(Buffer.from(process.env.ID_TOKEN.split(".")[1], "base64url").toString())' \
+            | jq '{repository, repository_owner, repository_owner_id, workflow_ref, job_workflow_ref, ref, environment}'
+          status=$(curl -sS -o answer.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $id_token" \
+            "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/$package")
+          echo "npm answered HTTP $status:"
+          jq 'del(.token)' answer.json 2>/dev/null || head -c 500 answer.json
+          rm -f answer.json
+
+  publish:
+    name: Publish to npm
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+
+    permissions:
+      # Mints the OIDC token used by Trusted Publishing and the provenance statement.
+      id-token: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 'lts/*'
+          cache: 'npm'
+
+      # No install scripts run in the job that can publish.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Build and test
+        run: npm test
+
+      - name: The tag is the version of the package
+        run: test "$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+
+      # Lints, builds, then runs `npm publish` with a provenance statement.
+      - name: Release
+        run: npm run release
+
+  # Runs once npm has the package, so that a release never announces a version npm
+  # does not serve. The notes are the tag's section of CHANGELOG.md, word for word.
+  release:
+    name: GitHub release
+    needs: publish
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+
+    permissions:
+      # Creates the release of the tag; nothing else in this job writes.
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Create the release from the CHANGELOG section
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "The release $TAG exists already: nothing to do."
+            exit 0
+          fi
+          # The section under "## <tag> (<date>)", without the blank lines around it.
+          awk -v v="$TAG" 'index($0, "## " v " ") == 1 {f=1; next} /^## / && f {exit} f {l[++n]=$0}
+            END {s=1; while (s<=n && l[s]=="") s++; e=n; while (e>=s && l[e]=="") e--; for (i=s; i<=e; i++) print l[i]}' \
+            CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no section for $TAG"
+            exit 1
+          fi
+          flag=''
+          case "$TAG" in *-*) flag='--prerelease' ;; esac
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md ${flag:+"$flag"}
