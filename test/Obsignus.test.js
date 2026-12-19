@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
+const { NodeApiError, NodeOperationError } = require('n8n-workflow');
 
 const { Obsignus } = require('../dist/nodes/Obsignus/Obsignus.node.js');
 const { ObsignusApi } = require('../dist/credentials/ObsignusApi.credentials.js');
@@ -323,6 +324,38 @@ test('a time stamp without an answer is not sent again: the quota tells whether 
 		assert.equal(error.description, 'Try again in a moment.');
 		return true;
 	});
+});
+
+// n8n 2.40 wraps every error of httpRequestWithAuthentication in a NodeApiError, its own
+// errors included: a missing credential must not pass for a lost connection.
+test('leaves a cancelled run and a missing credential to n8n', async () => {
+	const failures = [
+		new NodeApiError(
+			NODE,
+			Object.assign(new Error('canceled'), { name: 'CanceledError', code: 'ERR_CANCELED' }),
+		),
+		new NodeApiError(
+			NODE,
+			new NodeOperationError(
+				NODE,
+				'Node "Obsignus" does not have any credentials of type "obsignusApi" set',
+			),
+		),
+		new NodeOperationError(NODE, 'Node "Obsignus" does not have any credentials set'),
+	];
+	for (const failure of failures) {
+		const { promise, calls } = run({
+			parameters: TIMESTAMP,
+			respond: () => {
+				throw failure;
+			},
+		});
+		await assert.rejects(promise, (error) => {
+			assert.equal(error, failure);
+			return true;
+		});
+		assert.equal(calls.length, 1);
+	}
 });
 
 test('reports a missing input file as an item error, without calling the API', async () => {

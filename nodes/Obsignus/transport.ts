@@ -200,17 +200,25 @@ export function stopsTheRun(error: unknown): boolean {
 	return error instanceof NodeApiError && stopErrors.has(error);
 }
 
-// The code of the network error under an error, such as ECONNREFUSED or ETIMEDOUT.
-function networkCode(error: unknown): string | undefined {
-	const seen = new Set<unknown>();
+// The error and the errors under it, through their `cause`: n8n wraps any error of a
+// request in a NodeApiError of its own.
+function causes(error: unknown): object[] {
+	const chain: object[] = [];
 	for (
 		let current = error;
-		typeof current === 'object' && current !== null && !seen.has(current);
+		typeof current === 'object' && current !== null && !chain.includes(current);
+		current = (current as { cause?: unknown }).cause
 	) {
-		seen.add(current);
-		const code = (current as { code?: unknown }).code;
+		chain.push(current);
+	}
+	return chain;
+}
+
+// The code of the network error under an error, such as ECONNREFUSED or ETIMEDOUT.
+function networkCode(error: unknown): string | undefined {
+	for (const current of causes(error)) {
+		const { code } = current as { code?: unknown };
 		if (typeof code === 'string' && /^E[A-Z_]+$/.test(code)) return code;
-		current = (current as { cause?: unknown }).cause;
 	}
 	return undefined;
 }
@@ -285,10 +293,10 @@ export async function obsignusRequest(
 				...(makeForm ? { body: makeForm() as unknown as IDataObject } : {}),
 			})) as FullResponse;
 		} catch (error) {
-			// A missing credential, or a run cancelled: n8n words these itself. Wrapping one of
-			// its errors again gives it back unchanged.
+			// A missing credential, or a run cancelled: n8n words these itself, even once it has
+			// wrapped them in a NodeApiError. Wrapping one of its errors again gives it back unchanged.
 			if (error instanceof NodeOperationError) throw new NodeOperationError(this.getNode(), error);
-			if (isCancel(error)) throw new NodeApiError(this.getNode(), error as JsonObject);
+			if (stoppedByN8n(error)) throw new NodeApiError(this.getNode(), error as JsonObject);
 			throw networkError.call(this, error, itemIndex, spends);
 		}
 		const retryable = response.statusCode === 429 && errorCode(response) === 'rate_limited';
@@ -297,19 +305,18 @@ export async function obsignusRequest(
 	}
 }
 
-// A request aborted because the run was cancelled.
-function isCancel(error: unknown): boolean {
-	const seen = new Set<unknown>();
-	for (
-		let current = error;
-		typeof current === 'object' && current !== null && !seen.has(current);
-	) {
-		seen.add(current);
+// A request that n8n did not send (no credential), or aborted because the run was
+// cancelled: n8n words these itself.
+function stoppedByN8n(error: unknown): boolean {
+	return causes(error).some((current) => {
 		const { code, name } = current as { code?: unknown; name?: unknown };
-		if (code === 'ERR_CANCELED' || name === 'AbortError' || name === 'CanceledError') return true;
-		current = (current as { cause?: unknown }).cause;
-	}
-	return false;
+		return (
+			current instanceof NodeOperationError ||
+			code === 'ERR_CANCELED' ||
+			name === 'AbortError' ||
+			name === 'CanceledError'
+		);
+	});
 }
 
 /** The file name from a Content-Disposition header, preferring its UTF-8 form. */
