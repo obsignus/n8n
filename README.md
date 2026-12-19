@@ -16,7 +16,7 @@ Follow the [community nodes installation guide](https://docs.n8n.io/integrations
 |---|---|---|
 | File | Time-Stamp | Gives a file of any type and size a qualified electronic time stamp by its SHA-256 hash, and returns the proof bundle. With **Time-Stamped PDF**, sends a PDF of up to 25 MB instead, which comes back with the time stamp inside it |
 | File | Verify | Checks a proof bundle as it is, without unzipping it, a time-stamped PDF, an `.asics` envelope or a `.tsr` proof with its file: whether the file is unchanged, since when, and whether the time stamp is qualified |
-| Account | Get Quota | The time stamps the API key may still make, and until when; for a test key, the test time stamps made today |
+| Account | Get Quota | The time stamps the API key may still make, and until when; for a test key, the test time stamps left today |
 
 ## Credentials
 
