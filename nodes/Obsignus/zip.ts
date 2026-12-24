@@ -74,6 +74,12 @@ export function isTimestampToken(der: Buffer): boolean {
 	return token !== null && signedDataAt(der, token[0]);
 }
 
+// Archives made by the Finder of macOS hold UTF-8 names without the flag that says so.
+function entryName(bytes: Buffer, utf8: boolean): string {
+	const name = bytes.toString('utf8');
+	return utf8 || !name.includes('\ufffd') ? name : bytes.toString('latin1');
+}
+
 /** The entries of the central directory of a ZIP archive: name, method, sizes and position. */
 export function entries(zip: Buffer): Entry[] {
 	// The end of the central directory is in the last 22 bytes, after a comment of up to 65,535.
@@ -98,7 +104,7 @@ export function entries(zip: Buffer): Entry[] {
 		const flags = zip.readUInt16LE(p + 8);
 		const nameLength = zip.readUInt16LE(p + 28);
 		list.push({
-			name: zip.subarray(p + 46, p + 46 + nameLength).toString(flags & 0x800 ? 'utf8' : 'latin1'),
+			name: entryName(zip.subarray(p + 46, p + 46 + nameLength), (flags & 0x800) !== 0),
 			encrypted: (flags & 1) === 1,
 			method: zip.readUInt16LE(p + 10),
 			compressedSize: zip.readUInt32LE(p + 20),
@@ -148,16 +154,44 @@ const BUNDLE_FILES = [
 	'journal.json',
 ];
 
+// The longest name Obsignus gives a file.
+const MAX_NAME = 120;
+
+// The name of a file as Obsignus writes it on its proof: accents composed, no invisible
+// character, blanks closed up, and cut to 120 characters with its extension kept.
+function plainName(name: string): string {
+	const plain = name.normalize('NFC').replace(/\p{C}/gu, '').replace(/\s+/g, ' ').trim();
+	const parts = plain.length > MAX_NAME ? /^(.+?)(\.[^.]{0,16})?$/.exec(plain) : null;
+	if (!parts) return plain;
+	const [, stem, extension = ''] = parts;
+	return stem.slice(0, MAX_NAME - extension.length).trimEnd() + extension;
+}
+
+// A file kept with its proof: of two entries, `<name>` and `<name>.tsr`. Null otherwise.
+function fileAndProof(objects: Entry[]): { file: Entry; proof: Entry } | null {
+	if (objects.length !== 2) return null;
+	const proves = (proof: Entry, file: Entry): boolean => {
+		const name = baseName(proof.name);
+		return name.endsWith('.tsr') && plainName(name.slice(0, -4)) === plainName(baseName(file.name));
+	};
+	const [first, second] = objects;
+	if (proves(second, first)) return { file: first, proof: second };
+	if (proves(first, second)) return { file: second, proof: first };
+	return null;
+}
+
 export interface Bundle {
 	journal: Record<string, unknown>;
 	object: { name: string; bytes: Buffer };
+	file: { name: string; entry: Entry } | null;
 	token: Buffer;
 }
 
 /**
  * An Obsignus proof bundle: its journal, the object it holds (the .tsr proof of a hash, the
- * time-stamped PDF or the .asics envelope) and its time-stamp token. Null when the archive
- * is not a bundle.
+ * time-stamped PDF or the .asics envelope) and its time-stamp token. `file` is the file that
+ * the proof time-stamps, when it was kept in the bundle: its name and its entry, to read
+ * only when it is needed; null otherwise. Null when the archive is not a bundle.
  */
 export function openBundle(zip: Buffer): Bundle | null {
 	const known = new Map<string, Entry>();
@@ -169,7 +203,14 @@ export function openBundle(zip: Buffer): Bundle | null {
 	}
 	const tokenEntry = known.get('timestamp.tsr');
 	const journalEntry = known.get('journal.json');
-	if (!tokenEntry || !journalEntry || !known.has('attestation.txt') || objects.length !== 1) {
+	const kept = fileAndProof(objects);
+	const object = kept ? kept.proof : objects[0];
+	if (
+		!tokenEntry ||
+		!journalEntry ||
+		!known.has('attestation.txt') ||
+		(!kept && objects.length !== 1)
+	) {
 		return null;
 	}
 	const text = read(zip, journalEntry).toString('utf8');
@@ -184,7 +225,8 @@ export function openBundle(zip: Buffer): Bundle | null {
 	}
 	return {
 		journal: journal as Record<string, unknown>,
-		object: { name: baseName(objects[0].name), bytes: read(zip, objects[0]) },
+		object: { name: baseName(object.name), bytes: read(zip, object) },
+		file: kept && { name: baseName(kept.file.name), entry: kept.file },
 		token: read(zip, tokenEntry),
 	};
 }

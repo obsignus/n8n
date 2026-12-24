@@ -92,7 +92,7 @@ export const properties: INodeProperties[] = [
 		default: '',
 		placeholder: 'document',
 		description:
-			'For a proof bundle of a hash or a .tsr proof: the binary field of the same item that holds the file it time-stamps. Only the SHA-256 hash of that file is sent.',
+			'For a proof bundle of a hash or a .tsr proof: the binary field of the same item that holds the file it time-stamps. Only the SHA-256 hash of that file is sent. Leave it empty when the bundle also holds that file.',
 		displayOptions: { show: { resource: ['file'], operation: ['verify'] } },
 	},
 

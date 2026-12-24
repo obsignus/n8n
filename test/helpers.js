@@ -62,8 +62,11 @@ const crc32 = (data) => {
 	return (c ^ 0xffffffff) >>> 0;
 };
 
-/** A ZIP archive of the given entries ({ name: content }), stored or deflated. */
-function makeZip(files, { deflate = true } = {}) {
+/**
+ * A ZIP archive of the given entries ({ name: content }), stored or deflated. Without
+ * `utf8Flag`, its names are in UTF-8 without saying so, as the Finder of macOS writes them.
+ */
+function makeZip(files, { deflate = true, utf8Flag = true } = {}) {
 	const locals = [];
 	const centrals = [];
 	let offset = 0;
@@ -74,7 +77,7 @@ function makeZip(files, { deflate = true } = {}) {
 		const local = Buffer.alloc(30);
 		local.writeUInt32LE(0x04034b50, 0);
 		local.writeUInt16LE(20, 4);
-		local.writeUInt16LE(0x800, 6);
+		local.writeUInt16LE(utf8Flag ? 0x800 : 0, 6);
 		local.writeUInt16LE(deflate ? 8 : 0, 8);
 		local.writeUInt32LE(crc32(content), 14);
 		local.writeUInt32LE(data.length, 18);
@@ -84,7 +87,7 @@ function makeZip(files, { deflate = true } = {}) {
 		central.writeUInt32LE(0x02014b50, 0);
 		central.writeUInt16LE(20, 4);
 		central.writeUInt16LE(20, 6);
-		central.writeUInt16LE(0x800, 8);
+		central.writeUInt16LE(utf8Flag ? 0x800 : 0, 8);
 		central.writeUInt16LE(deflate ? 8 : 0, 10);
 		central.writeUInt32LE(crc32(content), 16);
 		central.writeUInt32LE(data.length, 20);
@@ -118,8 +121,23 @@ const makeEnvelope = (name, content) =>
 
 const LEVELS = { tsr: 'RFC3161', pdf: 'PAdES-DTS-LT', asics: 'ASiC-S-TST' };
 
-/** A proof bundle as Obsignus makes it: the object, the token, the attestation and the journal. */
-function makeBundle({ object, content, document, format, mode = 'live', id = ID, deflate = true }) {
+/**
+ * A proof bundle as Obsignus makes it: the object, the token, the attestation and the journal.
+ * `kept` adds files to it, as a person who keeps their file with its proof does; `folder`
+ * puts the whole in a folder.
+ */
+function makeBundle({
+	object,
+	content,
+	document,
+	format,
+	mode = 'live',
+	id = ID,
+	deflate = true,
+	utf8Flag = true,
+	kept = {},
+	folder = '',
+}) {
 	const journal = {
 		seal_id: id,
 		service: 'Obsignus',
@@ -133,16 +151,18 @@ function makeBundle({ object, content, document, format, mode = 'live', id = ID,
 			{ event: 'returned', at: TIME, file: object },
 		],
 	};
+	const files = {
+		...kept,
+		[object]: content,
+		'timestamp.tsr': TSR,
+		'certificates.pem': '-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n',
+		SHA256SUMS: '',
+		'attestation.txt': 'Attestation',
+		'journal.json': JSON.stringify(journal),
+	};
 	return makeZip(
-		{
-			[object]: content,
-			'timestamp.tsr': TSR,
-			'certificates.pem': '-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n',
-			SHA256SUMS: '',
-			'attestation.txt': 'Attestation',
-			'journal.json': JSON.stringify(journal),
-		},
-		{ deflate },
+		Object.fromEntries(Object.entries(files).map(([name, value]) => [folder + name, value])),
+		{ deflate, utf8Flag },
 	);
 }
 

@@ -392,6 +392,89 @@ test('Verify checks a bundle of a hash with the hash of the file, never the file
 	assert.deepEqual(item.pairedItem, { item: 0 });
 });
 
+// A bundle of a hash that also holds its file, as a person who keeps both together makes it.
+const CONTRACT = Buffer.from('the contract, as signed');
+const bundleWith = (kept, more) =>
+	makeBundle({ object: 'contract.txt.tsr', content: TSR, document: 'contract.txt', format: 'tsr', kept, ...more });
+// The API as it judges a hash: intact for the file time-stamped, not for another one.
+const judge = async (options) =>
+	response(200, options.body.get('sha256') === sha256(CONTRACT) ? REPORT : { ...REPORT, verdict: 'invalid', reason: 'digest_mismatch' });
+
+test('Verify checks a bundle that also holds its file as it is, with the hash of that file', async () => {
+	const { promise, calls } = run({ items: [{ 'contract.zip': bundleWith({ 'contract.txt': CONTRACT }) }], parameters: VERIFY, respond: judge });
+	const [item] = await promise;
+
+	// The file itself is never sent: its hash and the token only.
+	const { fields, files } = calls[0].form;
+	assert.deepEqual(fields, { sha256: sha256(CONTRACT) });
+	assert.deepEqual(files.map((file) => [file.field, file.name]), [['signature', 'contract.txt.tsr']]);
+	assert.deepEqual(files[0].content, TSR);
+	assert.deepEqual(item.json, {
+		...REPORT,
+		checked: { input: 'contract.zip', kind: 'bundle', document: 'contract.txt, in the bundle', sent: 'hash' },
+	});
+});
+
+test('Verify puts Document Binary Field before the file in the bundle', async () => {
+	const other = Buffer.from('another copy');
+	const { promise, calls } = run({
+		items: [{ 'contract.zip': bundleWith({ 'contract.txt': CONTRACT }), 'document:contract.txt': other }],
+		parameters: { ...VERIFY, documentBinaryPropertyName: 'document' },
+		respond: judge,
+	});
+	const [item] = await promise;
+	assert.deepEqual(calls[0].form.fields, { sha256: sha256(other) });
+	assert.equal(item.json.checked.document, 'contract.txt');
+	assert.equal(item.json.verdict, 'invalid');
+});
+
+test('Verify tells a file changed in the bundle', async () => {
+	const { promise } = run({ items: [{ 'contract.zip': bundleWith({ 'contract.txt': 'changed' }) }], parameters: VERIFY, respond: judge });
+	const [{ json }] = await promise;
+	assert.deepEqual([json.verdict, json.reason, json.checked.document], ['invalid', 'digest_mismatch', 'contract.txt, in the bundle']);
+});
+
+test('Verify recognises a bundle zipped again with its file, whatever wrote the names', async () => {
+	// The proof is named by Obsignus, which composes the accents, closes up the blanks and
+	// cuts a long name to 120 characters, its extension kept.
+	const original = 'devis  e\u0301te\u0301.pdf';
+	const long = `${'a'.repeat(130)}.pdf`;
+	const cases = [
+		[original, { object: 'devis \u00e9t\u00e9.pdf.tsr', folder: 'site/' }],
+		[original, { object: 'devis \u00e9t\u00e9.pdf.tsr', folder: 'site/', utf8Flag: false }],
+		[long, { object: `${'a'.repeat(116)}.pdf.tsr` }],
+	];
+	for (const [name, more] of cases) {
+		const { promise } = run({ items: [{ 'kept.zip': bundleWith({ [name]: CONTRACT }, more) }], parameters: VERIFY, respond: judge });
+		const [{ json }] = await promise;
+		assert.deepEqual([json.verdict, json.checked.document], ['intact', `${name}, in the bundle`]);
+	}
+});
+
+test('Verify refuses a bundle with two files that are not a file and its proof', async () => {
+	for (const kept of [{ 'invoice.txt': CONTRACT }, { 'contract.txt': CONTRACT, 'notes.txt': 'x' }]) {
+		const { promise, calls } = run({ items: [{ 'kept.zip': bundleWith(kept) }], parameters: VERIFY });
+		await assert.rejects(promise, /kept\.zip is a ZIP archive, but not an Obsignus proof bundle or an \.asics envelope/);
+		assert.equal(calls.length, 0);
+	}
+});
+
+test('Verify asks for the file of the bundle when it cannot be read there', async () => {
+	const bundle = bundleWith({ 'contract.txt': CONTRACT });
+	// The file is the first entry: its method becomes one that no one reads here (LZMA).
+	bundle.writeUInt16LE(14, bundle.indexOf(Buffer.from('504b0102', 'hex')) + 10);
+	const { promise, calls } = run({ items: [{ 'kept.zip': bundle }], parameters: VERIFY });
+	await assert.rejects(promise, (error) => {
+		assert.equal(error.message, 'The file in this proof bundle cannot be read');
+		assert.equal(
+			error.description,
+			'contract.txt uses a compression method this node does not read. Set Document Binary Field to the binary field that holds contract.txt. Only its SHA-256 hash is sent.',
+		);
+		return true;
+	});
+	assert.equal(calls.length, 0);
+});
+
 test('Verify asks for the file of a bundle of a hash, by its name', async () => {
 	const bundle = makeBundle({ object: 'contract.txt.tsr', content: TSR, document: 'contract.txt', format: 'tsr' });
 	const { promise, calls } = run({ items: [{ 'obsignus-ts_1.zip': bundle }], parameters: VERIFY });

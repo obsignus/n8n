@@ -39,8 +39,9 @@ type NodeError = NodeApiError | NodeOperationError;
 
 // The largest file the API accepts, to time-stamp inside or to verify.
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
-// A proof bundle weighs what its time-stamped PDF weighs, with its proof: beyond this, a
-// file is no proof of Obsignus, and it is not read into memory.
+// A proof bundle weighs what its time-stamped PDF weighs, with its proof. Beyond this, a
+// file is no proof of Obsignus, or it is a bundle kept with a large file: it is not read
+// into memory.
 const MAX_PROOF_BYTES = 2 * MAX_FILE_BYTES + 1024 * 1024;
 
 const TEST_NOTE = 'This is a test time stamp, made with a test API key: it has no value as proof.';
@@ -296,10 +297,14 @@ async function verify(this: IExecuteFunctions, itemIndex: number): Promise<INode
 	const binary = this.helpers.assertBinaryData(itemIndex, propertyName);
 	const name = nameOf(binary, propertyName);
 	const size = await sizeOf.call(this, itemIndex, propertyName, binary);
-	const notProof =
-		'It is not a proof bundle, a time-stamped PDF, an .asics envelope or a .tsr proof of Obsignus.';
-	if (size > MAX_PROOF_BYTES)
-		throw refuse.call(this, itemIndex, `${name} weighs ${megabytes(size)}`, notProof);
+	if (size > MAX_PROOF_BYTES) {
+		throw refuse.call(
+			this,
+			itemIndex,
+			`${name} weighs ${megabytes(size)}, more than a proof bundle, a time-stamped PDF, an .asics envelope or a .tsr proof of Obsignus`,
+			'If it is a proof bundle that also holds a large file, unzip it, then give its .tsr proof in Input Binary Field and that file in Document Binary Field.',
+		);
+	}
 	const bytes = await this.helpers.getBinaryDataBuffer(itemIndex, propertyName);
 
 	// The file the proof time-stamps, from Document Binary Field: only its hash is sent.
@@ -456,6 +461,26 @@ async function verify(this: IExecuteFunctions, itemIndex: number): Promise<INode
 		});
 	}
 	if (objectKind === 'token') {
+		// The file kept with its proof: its hash is computed here, as for any other file.
+		if (!documentField && bundle.file) {
+			let kept: Buffer;
+			try {
+				kept = read(bytes, bundle.file.entry);
+			} catch (error) {
+				if (!(error instanceof ZipError))
+					throw new NodeOperationError(this.getNode(), error as Error, { itemIndex });
+				throw refuse.call(
+					this,
+					itemIndex,
+					'The file in this proof bundle cannot be read',
+					`${error.message} Set Document Binary Field to the binary field that holds ${bundle.file.name}. Only its SHA-256 hash is sent.`,
+				);
+			}
+			return sendHash(object.bytes, object.name, sha256Bytes(kept), {
+				...checked,
+				document: `${bundle.file.name}, in the bundle`,
+			});
+		}
 		if (!documentField) {
 			const fileName = original ?? object.name.replace(/\.tsr$/i, '');
 			throw refuse.call(
