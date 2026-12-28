@@ -1,6 +1,6 @@
 {
 	"name": "@obsignus/n8n-nodes-obsignus",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"description": "Official n8n node for the Obsignus API: give files a qualified electronic time stamp under the EU eIDAS regulation, sending only their hash, and verify time stamps.",
 	"license": "MIT",
 	"homepage": "https://obsignus.com/api/",
